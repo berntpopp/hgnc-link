@@ -30,16 +30,18 @@
   },
   "data": {
     "mode": "external-reference",
-    "release_tag": "data-hgnc-d1c34e1547c96761",
-    "digest": "sha256:7b7d80006fc519fe1e6b30fad4aee550b5fcfb91b5d907a550d2d998203e1fe0",
+    "release_tag": "data-hgnc-30e0365d83c24990",
+    "digest": "sha256:ac6db797ae130d093889b9eb69c5588d24c3a555efc1d19b9df6e00ea39ede00",
     "schema_compatibility": [
       "1"
     ],
     "image_allowlist": [
       "home/app/web/hgnc_link/data/__init__.py",
+      "home/app/web/hgnc_link/data/pool.py",
       "home/app/web/hgnc_link/data/repository.py",
       "home/app/web/hgnc_link/data/schema.sql",
       "opt/venv/lib/python3.14/site-packages/hgnc_link/data/__init__.py",
+      "opt/venv/lib/python3.14/site-packages/hgnc_link/data/pool.py",
       "opt/venv/lib/python3.14/site-packages/hgnc_link/data/repository.py",
       "opt/venv/lib/python3.14/site-packages/hgnc_link/data/schema.sql",
       "opt/venv/lib/python3.14/site-packages/beartype/_check/cls/hint/data/__init__.py",

@@ -6,6 +6,14 @@ All notable changes to hgnc-link are documented here. The format follows
 
 ## [Unreleased]
 
+## [3.1.1] - 2026-12-03
+
+### Changed
+
+- Re-pin the data release to `data-hgnc-30e0365d83c24990` (HGNC complete set Last-Modified 2026-12-01 + NCBI Gene synonyms Last-Modified 2026-12-01; 45,585 genes, 5,292 withdrawn, 131,193 symbol lookup rows).
+- SQLite read path optimization and hardening: bounded read-only connection pool (`hgnc_link/data/pool.py`), compact column projection, ASCII fast-path normalization, `asyncio.to_thread` offload, unused `orjson` removal, and CI/Docker hardening.
+- Allowlist `hgnc_link/data/pool.py` in `container-release.json`'s `data.image_allowlist`.
+
 ## [3.1.0] - 2026-11-26
 
 ### Added
