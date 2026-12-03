@@ -6,6 +6,12 @@ All notable changes to hgnc-link are documented here. The format follows
 
 ## [Unreleased]
 
+## [3.1.2] - 2026-12-03
+
+### Changed
+
+- Adopt `genefoundry-core` v0.2.0 (`ReadOnlySqlitePool` with 64 MiB `mmap_size`, build-time `finalize_readonly_db()` running `ANALYZE` + `PRAGMA optimize`, and `DataVersionHeaderMiddleware` emitting `X-GF-Data-Version`).
+
 ## [3.1.1] - 2026-12-03
 
 ### Changed

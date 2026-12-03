@@ -239,6 +239,9 @@ def build_database(
                 source_ncbi_gene_info_last_modified=ncbi_last_modified,
             )
             _insert_meta(conn, meta)
+            from genefoundry_core.sqlite_pool import finalize_readonly_db
+
+            finalize_readonly_db(conn)
             conn.commit()
         finally:
             conn.close()
