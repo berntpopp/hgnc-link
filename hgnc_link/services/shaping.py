@@ -9,54 +9,10 @@ from __future__ import annotations
 
 from typing import Any
 
+from hgnc_link.data.repository import _GENE_DROP_COMPACT, _GENE_FULL_ONLY, _GENE_KEEP_MINIMAL
+
 RESPONSE_MODES: tuple[str, ...] = ("minimal", "compact", "standard", "full")
 DEFAULT_RESPONSE_MODE = "compact"
-
-# Fields dropped from a full gene record in compact mode (verbose / provenance).
-_GENE_DROP_COMPACT: frozenset[str] = frozenset(
-    {
-        "date_approved_reserved",
-        "date_symbol_changed",
-        "date_name_changed",
-        "date_modified",
-        "uuid",
-        "location_sortable",
-        "lsdb",
-        "ena",
-        "pubmed_id",
-        "rna_central_id",
-        "agr",
-        "cosmic",
-        "orphanet",
-        "alias_name",
-        "prev_name",
-    }
-)
-
-# Internal-only provenance fields kept ONLY by `full`, so `full` is a genuine
-# superset of `standard` rather than byte-identical to it (issue #26 D3). These are
-# the HGNC record's audit/internal fields (an opaque UUID and a numeric sort key) a
-# data consumer never needs; `standard` gives the complete gene record without them.
-_GENE_FULL_ONLY: frozenset[str] = frozenset({"uuid", "location_sortable"})
-
-# Fields kept in minimal mode (everything else is dropped from the gene record).
-_GENE_KEEP_MINIMAL: frozenset[str] = frozenset(
-    {
-        "query",
-        "requested_query",
-        "hgnc_id",
-        "symbol",
-        "name",
-        "status",
-        "locus_group",
-        "locus_type",
-        "location",
-        "match_type",
-        "entrez_id",
-        "ensembl_gene_id",
-        "_meta",
-    }
-)
 
 _PRESERVE_KEYS: frozenset[str] = frozenset({"_meta", "success"})
 

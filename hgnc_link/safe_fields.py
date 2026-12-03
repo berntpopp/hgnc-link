@@ -57,6 +57,8 @@ _FIXED_WITHDRAWN_STATUS = "withdrawn"
 
 def strip_forbidden(text: str) -> str:
     """Remove every forbidden control/zero-width/bidi/NUL code point (no length cap)."""
+    if text.isascii() and text.isprintable():
+        return text
     return "".join(char for char in text if ord(char) not in FORBIDDEN_CODEPOINTS)
 
 

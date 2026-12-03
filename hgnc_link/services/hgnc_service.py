@@ -77,7 +77,9 @@ class HgncService:
         return self._rest is not None and self._LIVE_FALLBACK_WIRED
 
     async def aclose(self) -> None:
-        """Release the optional REST client (its httpx pool) so it is not leaked."""
+        """Release the repository pool and optional REST client."""
+        if self._repo is not None:
+            self._repo.close()
         if self._rest is not None:
             await self._rest.aclose()
 
@@ -121,7 +123,7 @@ class HgncService:
         raw = (query or "").strip()
         if not raw:
             raise InvalidInputError("query must be a non-empty symbol or HGNC ID.", field="query")
-        gene, match_type, pairs = self._resolve_to_gene(raw)
+        gene, match_type, pairs = self._resolve_to_gene(raw, mode="summary")
         # Lower-tier matches point at *other* genes the caller might have meant.
         seen = {gene.get("hgnc_id")}
         others: list[dict[str, Any]] = []
@@ -129,30 +131,31 @@ class HgncService:
             if hid in seen:
                 continue
             seen.add(hid)
-            others.append(_brief(self.repo.get_gene(hid) or {"hgnc_id": hid}, stype))
+            row = self.repo.get_gene(hid, mode="summary") or {"hgnc_id": hid}
+            others.append(_brief(row, stype))
             if len(others) >= _MAX_CANDIDATES:
                 break
         return self._resolution(raw, gene, match_type, other_matches=others, mode=mode)
 
-    def _resolve_to_gene(self, raw: str) -> tuple[dict[str, Any], str, list[tuple[str, str]]]:
+    def _resolve_to_gene(
+        self, raw: str, *, mode: str = "full"
+    ) -> tuple[dict[str, Any], str, list[tuple[str, str]]]:
         """The one resolver path: ``(gene, match_type, symbol lookup rows)`` or a typed error."""
-        hgnc_id = normalize_hgnc_id(raw)
-        if hgnc_id:
-            return self._gene_by_id(hgnc_id), "hgnc_id", []
+        if hgnc_id := normalize_hgnc_id(raw):
+            return self._gene_by_id(hgnc_id, mode=mode), "hgnc_id", []
         reject_malformed_hgnc_id(raw)
         pairs = self._lookup_symbol(raw)
         if not pairs:
-            return (*self._resolve_miss(raw), [])
+            return (*self._resolve_miss(raw, mode=mode), [])
         best_type = pairs[0][1]
         best = [p for p in pairs if p[1] == best_type]
         if len(best) > 1:
             raise self._ambiguity_error(raw, best_type, best)
-        gene = self.repo.get_gene(best[0][0])
-        if gene is None:  # pragma: no cover - index integrity
+        if (gene := self.repo.get_gene(best[0][0], mode=mode)) is None:  # pragma: no cover
             raise NotFoundError(f"No HGNC record for {best[0][0]}.")
         return gene, best_type, pairs
 
-    def _resolve_miss(self, raw: str) -> tuple[dict[str, Any], str]:
+    def _resolve_miss(self, raw: str, *, mode: str = "full") -> tuple[dict[str, Any], str]:
         """No symbol matched: withdrawn redirect, then an external id (#133), else not_found."""
         self._raise_for_withdrawn_symbol(raw)
         source = infer_xref_source(raw)
@@ -160,7 +163,7 @@ class HgncService:
             field, ids = self._xref_ids(XREF_SOURCE_ALIASES[source], raw.rsplit(":", 1)[-1])
             if len(ids) > 1:
                 raise self._xref_ambiguity(raw, ids)
-            return self._gene_by_id(ids[0]), field
+            return self._gene_by_id(ids[0], mode=mode), field
         raise NotFoundError(f"No HGNC record matches '{raw}'.")
 
     def _lookup_symbol(self, raw: str) -> list[tuple[str, str]]:
@@ -170,8 +173,8 @@ class HgncService:
             self._raise_for_withdrawn_symbol(raw)
         return pairs
 
-    def _gene_by_id(self, hgnc_id: str) -> dict[str, Any]:
-        gene = self.repo.get_gene(hgnc_id)
+    def _gene_by_id(self, hgnc_id: str, *, mode: str = "full") -> dict[str, Any]:
+        gene = self.repo.get_gene(hgnc_id, mode=mode)
         if gene is not None:
             return gene
         withdrawn = self.repo.get_withdrawn(hgnc_id)
@@ -186,7 +189,8 @@ class HgncService:
     ) -> AmbiguousQueryError:
         """Build the ambiguous_query error for a symbol shared by several genes."""
         candidates = [
-            _brief(self.repo.get_gene(hid) or {"hgnc_id": hid}, stype) for hid, stype in best
+            _brief(self.repo.get_gene(hid, mode="summary") or {"hgnc_id": hid}, stype)
+            for hid, stype in best
         ]
         return AmbiguousQueryError(
             f"'{raw}' is a {best_type} symbol for {len(best)} genes; pick one and call get_gene.",
@@ -303,7 +307,7 @@ class HgncService:
         raw = (query or "").strip()
         if not raw:
             raise InvalidInputError("query must be a non-empty symbol or HGNC ID.", field="query")
-        gene, match_type, _ = self._resolve_to_gene(raw)
+        gene, match_type, _ = self._resolve_to_gene(raw, mode=mode)
         record = dict(gene)
         record["requested_query"] = raw
         record["match_type"] = match_type
@@ -365,7 +369,7 @@ class HgncService:
         if not val:
             raise InvalidInputError("value must be non-empty.", field="value")
         matched_field, hgnc_ids = self._xref_ids(field, val)
-        genes = [self.repo.get_gene(hid) for hid in hgnc_ids]
+        genes = [self.repo.get_gene(hid, mode="summary") for hid in hgnc_ids]
         summaries = [shape_summary(_row(g), mode) for g in genes if g is not None]
         return {
             "source": matched_field,
@@ -415,7 +419,8 @@ class HgncService:
 
     def _xref_ambiguity(self, val: str, hgnc_ids: list[str]) -> AmbiguousQueryError:
         candidates = [
-            _brief(self.repo.get_gene(hid) or {"hgnc_id": hid}, "current") for hid in hgnc_ids
+            _brief(self.repo.get_gene(hid, mode="summary") or {"hgnc_id": hid}, "current")
+            for hid in hgnc_ids
         ]
         return AmbiguousQueryError(
             f"'{val}' matched {len(hgnc_ids)} genes after version normalization; pick one.",
@@ -459,7 +464,7 @@ class HgncService:
         hgnc_ids = self.repo.group_members(group_id=group_id, group_name=group_name)
         member_count = len(hgnc_ids)
         page_ids = hgnc_ids[offset : offset + limit]
-        genes = [self.repo.get_gene(hid) for hid in page_ids]
+        genes = [self.repo.get_gene(hid, mode="summary") for hid in page_ids]
         members = [shape_summary(_row(g), mode) for g in genes if g is not None]
         truncated = (offset + len(page_ids)) < member_count
         return {

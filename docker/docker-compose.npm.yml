@@ -64,6 +64,7 @@ services:
       - HGNC_LINK_TRANSPORT=unified
       - HGNC_LINK_MCP_PATH=/mcp
       - 'HGNC_LINK_ALLOWED_HOSTS=["localhost","127.0.0.1","::1","hgnc-link.genefoundry.org"]'
+      - 'HGNC_LINK_ALLOWED_ORIGINS=["https://hgnc-link.genefoundry.org"]'
       - HGNC_LINK_LOG_LEVEL=${LOG_LEVEL_API:-INFO}
       - HGNC_LINK_LOG_FORMAT=json
       # Serve the release restored by hgnc-data-init, read-only.

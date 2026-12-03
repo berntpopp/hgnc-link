@@ -12,15 +12,61 @@ import json
 import re
 import sqlite3
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from hgnc_link.constants import JSON_LIST_COLUMNS, NCBI_SYNONYM_MATCH
+from hgnc_link.data.pool import ReadOnlySqlitePool
 from hgnc_link.exceptions import DataUnavailableError
 from hgnc_link.identifiers import normalize_hgnc_id, strip_accession_version
+
+if TYPE_CHECKING:
+    from contextlib import AbstractContextManager
 
 _FTS_TOKEN_RE = re.compile(r"[A-Za-z0-9]+")
 # Priority used when a symbol resolves to several lookup rows.
 _TYPE_PRIORITY = {"current": 0, "previous": 1, "alias": 2, NCBI_SYNONYM_MATCH: 3}
+_SUMMARY_COLUMNS: frozenset[str] = frozenset(
+    {"hgnc_id", "symbol", "name", "status", "locus_group", "locus_type", "location"}
+)
+# Projection column sets shared with ``hgnc_link.services.shaping`` so the data layer
+# never imports from the service layer.
+_GENE_DROP_COMPACT: frozenset[str] = frozenset(
+    {
+        "date_approved_reserved",
+        "date_symbol_changed",
+        "date_name_changed",
+        "date_modified",
+        "uuid",
+        "location_sortable",
+        "lsdb",
+        "ena",
+        "pubmed_id",
+        "rna_central_id",
+        "agr",
+        "cosmic",
+        "orphanet",
+        "alias_name",
+        "prev_name",
+    }
+)
+_GENE_FULL_ONLY: frozenset[str] = frozenset({"uuid", "location_sortable"})
+_GENE_KEEP_MINIMAL: frozenset[str] = frozenset(
+    {
+        "query",
+        "requested_query",
+        "hgnc_id",
+        "symbol",
+        "name",
+        "status",
+        "locus_group",
+        "locus_type",
+        "location",
+        "match_type",
+        "entrez_id",
+        "ensembl_gene_id",
+        "_meta",
+    }
+)
 
 
 def _escape_like(text: str) -> str:
@@ -47,24 +93,22 @@ class HgncRepository:
             raise DataUnavailableError(
                 "The local HGNC index is not available. Build it with `hgnc-link-data build`."
             )
-        try:
-            self._conn = sqlite3.connect(
-                f"file:{self._path}?mode=ro",
-                uri=True,
-                check_same_thread=False,
-            )
-        except sqlite3.Error as exc:  # pragma: no cover - rare OS-level failure
-            raise DataUnavailableError(
-                "The local HGNC index could not be opened. Rebuild it with `hgnc-link-data build`."
-            ) from exc
-        self._conn.row_factory = sqlite3.Row
+        self._pool = ReadOnlySqlitePool(self._path)
+
+    def _connection(self) -> AbstractContextManager[sqlite3.Connection]:
+        return self._pool.connection()
+
+    @property
+    def _conn(self) -> sqlite3.Connection:
+        """Legacy read-only connection handle for callers/tests inspecting SQLite directly."""
+        return self._pool.compat_connection()
 
     # -- provenance ------------------------------------------------------------
 
     def get_meta(self) -> dict[str, Any]:
         """Return build provenance from the ``meta`` table."""
         try:
-            row = self._conn.execute("SELECT * FROM meta WHERE id = 1").fetchone()
+            row = self._pool.fetchone("SELECT * FROM meta WHERE id = 1")
         except sqlite3.Error as exc:
             raise DataUnavailableError(
                 "The local HGNC index is unreadable. Rebuild it with `hgnc-link-data build`."
@@ -77,10 +121,24 @@ class HgncRepository:
 
     # -- gene records ----------------------------------------------------------
 
-    def _gene_from_row(self, row: sqlite3.Row) -> dict[str, Any]:
+    def _gene_from_row(self, row: sqlite3.Row, *, mode: str = "full") -> dict[str, Any]:
+        skip: frozenset[str] | None = None
+        keep: frozenset[str] | None = None
+        if mode == "compact":
+            skip = _GENE_DROP_COMPACT
+        elif mode == "standard":
+            skip = _GENE_FULL_ONLY
+        elif mode == "minimal":
+            keep = _GENE_KEEP_MINIMAL
+        elif mode == "summary":
+            keep = _SUMMARY_COLUMNS
         record: dict[str, Any] = {}
         for key in row.keys():  # noqa: SIM118 - sqlite3.Row iterates values, not keys
             if key == "symbol_upper":
+                continue
+            if skip is not None and key in skip:
+                continue
+            if keep is not None and key not in keep:
                 continue
             value = row[key]
             if key in JSON_LIST_COLUMNS:
@@ -89,41 +147,39 @@ class HgncRepository:
                 record[key] = value
         return record
 
-    def get_gene(self, hgnc_id: str) -> dict[str, Any] | None:
-        """Return the full gene record for an HGNC ID, or ``None``."""
-        row = self._conn.execute("SELECT * FROM gene WHERE hgnc_id = ?", (hgnc_id,)).fetchone()
-        return self._gene_from_row(row) if row is not None else None
+    def get_gene(self, hgnc_id: str, *, mode: str = "full") -> dict[str, Any] | None:
+        """Return the gene record for an HGNC ID (projected by ``mode``), or ``None``."""
+        row = self._pool.fetchone("SELECT * FROM gene WHERE hgnc_id = ?", (hgnc_id,))
+        return self._gene_from_row(row, mode=mode) if row is not None else None
 
-    def get_gene_by_symbol(self, symbol: str) -> dict[str, Any] | None:
+    def get_gene_by_symbol(self, symbol: str, *, mode: str = "full") -> dict[str, Any] | None:
         """Return the gene whose approved symbol matches (case-insensitive)."""
-        row = self._conn.execute(
-            "SELECT * FROM gene WHERE symbol_upper = ?", (symbol.upper(),)
-        ).fetchone()
-        return self._gene_from_row(row) if row is not None else None
+        row = self._pool.fetchone("SELECT * FROM gene WHERE symbol_upper = ?", (symbol.upper(),))
+        return self._gene_from_row(row, mode=mode) if row is not None else None
 
     # -- resolution ------------------------------------------------------------
 
     def lookup_symbol(self, symbol: str) -> list[tuple[str, str]]:
         """Return ``(hgnc_id, symbol_type)`` rows for a symbol, best type first."""
-        rows = self._conn.execute(
+        rows = self._pool.fetchall(
             "SELECT hgnc_id, symbol_type FROM symbol_lookup WHERE lookup_symbol = ?",
             (symbol.upper(),),
-        ).fetchall()
+        )
         pairs = [(r["hgnc_id"], r["symbol_type"]) for r in rows]
         pairs.sort(key=lambda p: _TYPE_PRIORITY.get(p[1], 9))
         return pairs
 
     def get_withdrawn(self, hgnc_id: str) -> dict[str, Any] | None:
         """Return a withdrawn record by HGNC ID, or ``None``."""
-        row = self._conn.execute("SELECT * FROM withdrawn WHERE hgnc_id = ?", (hgnc_id,)).fetchone()
+        row = self._pool.fetchone("SELECT * FROM withdrawn WHERE hgnc_id = ?", (hgnc_id,))
         return self._withdrawn_from_row(row) if row is not None else None
 
     def find_withdrawn_by_symbol(self, symbol: str) -> list[dict[str, Any]]:
         """Return withdrawn records whose withdrawn symbol matches (case-insensitive)."""
-        rows = self._conn.execute(
+        rows = self._pool.fetchall(
             "SELECT * FROM withdrawn WHERE withdrawn_symbol_upper = ?",
             (symbol.upper(),),
-        ).fetchall()
+        )
         return [self._withdrawn_from_row(r) for r in rows]
 
     @staticmethod
@@ -147,7 +203,7 @@ class HgncRepository:
             "WHERE gene_fts MATCH ? ORDER BY rank LIMIT ?"
         )
         try:
-            rows = self._conn.execute(sql, (match, limit)).fetchall()
+            rows = self._pool.fetchall(sql, (match, limit))
         except sqlite3.Error:
             rows = self._search_like(query, limit=limit)
         return [self._summary_from_row(r) for r in rows]
@@ -160,7 +216,7 @@ class HgncRepository:
             "WHERE symbol_upper LIKE ? OR UPPER(name) LIKE ? ORDER BY symbol LIMIT ?"
         )
         up = pattern.upper()
-        return self._conn.execute(sql, (up, up, limit)).fetchall()
+        return self._pool.fetchall(sql, (up, up, limit))
 
     @staticmethod
     def _summary_from_row(row: sqlite3.Row) -> dict[str, Any]:
@@ -190,10 +246,10 @@ class HgncRepository:
 
     def lookup_by_xref(self, source: str, value: str) -> list[str]:
         """Return HGNC IDs whose ``source`` cross-reference EXACTLY equals ``value``."""
-        rows = self._conn.execute(
+        rows = self._pool.fetchall(
             "SELECT DISTINCT hgnc_id FROM xref WHERE source = ? AND value_upper = ?",
             (source, value.strip().upper()),
-        ).fetchall()
+        )
         return [r["hgnc_id"] for r in rows]
 
     def lookup_by_xref_versioned(self, source: str, value: str) -> list[str]:
@@ -212,11 +268,11 @@ class HgncRepository:
         """
         base = strip_accession_version(value.strip().upper())
         like = _escape_like(base) + ".%"
-        rows = self._conn.execute(
+        rows = self._pool.fetchall(
             "SELECT DISTINCT value_upper, hgnc_id FROM xref "
             "WHERE source = ? AND (value_upper = ? OR value_upper LIKE ? ESCAPE '\\')",
             (source, base, like),
-        ).fetchall()
+        )
         exact = re.compile(re.escape(base) + r"(\.\d+)?$")
         seen: list[str] = []
         for row in rows:
@@ -234,41 +290,41 @@ class HgncRepository:
         without overlaps or skips.
         """
         if group_id is not None:
-            rows = self._conn.execute(
+            rows = self._pool.fetchall(
                 "SELECT DISTINCT gg.hgnc_id, g.symbol FROM gene_group gg "
                 "JOIN gene g ON g.hgnc_id = gg.hgnc_id "
                 "WHERE gg.group_id = ? ORDER BY g.symbol, gg.hgnc_id",
                 (str(group_id),),
-            ).fetchall()
+            )
         else:
-            rows = self._conn.execute(
+            rows = self._pool.fetchall(
                 "SELECT DISTINCT gg.hgnc_id, g.symbol FROM gene_group gg "
                 "JOIN gene g ON g.hgnc_id = gg.hgnc_id "
                 "WHERE UPPER(gg.group_name) = ? ORDER BY g.symbol, gg.hgnc_id",
                 ((group_name or "").upper(),),
-            ).fetchall()
+            )
         return [r["hgnc_id"] for r in rows]
 
     def resolve_group_name(self, name: str) -> list[dict[str, str]]:
         """Return ``{group_id, group_name}`` entries matching a name (LIKE)."""
-        rows = self._conn.execute(
+        rows = self._pool.fetchall(
             "SELECT DISTINCT group_id, group_name FROM gene_group "
             "WHERE UPPER(group_name) LIKE ? ORDER BY group_name",
             (f"%{name.upper()}%",),
-        ).fetchall()
+        )
         return [{"group_id": r["group_id"], "group_name": r["group_name"]} for r in rows]
 
     def group_name_for_id(self, group_id: str) -> str | None:
         """Return the display name for a group id, or ``None``."""
-        row = self._conn.execute(
+        row = self._pool.fetchone(
             "SELECT group_name FROM gene_group WHERE group_id = ? LIMIT 1",
             (str(group_id),),
-        ).fetchone()
+        )
         return row["group_name"] if row is not None else None
 
     def close(self) -> None:
-        """Release the underlying database connection."""
-        self._conn.close()
+        """Release all pooled database connections."""
+        self._pool.close()
 
 
 def normalize_id_query(value: str) -> str | None:

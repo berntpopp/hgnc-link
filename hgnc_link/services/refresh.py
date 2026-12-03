@@ -42,7 +42,7 @@ async def _refresh_loop(config: HgncDataConfig, logger: Any) -> None:
         try:
             result = await asyncio.to_thread(rebuild, config, force=False)
             if result.changed:
-                reset_hgnc_service()
+                reset_hgnc_service(close=False)
                 logger.info("hgnc_data_refreshed", release=result.meta.release)
             else:
                 logger.debug("hgnc_data_unchanged")

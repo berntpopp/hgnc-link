@@ -41,10 +41,12 @@ def get_hgnc_service() -> HgncService:
     return _service
 
 
-def reset_hgnc_service() -> None:
-    """Drop the cached service so the next call re-opens the (refreshed) index."""
+def reset_hgnc_service(*, close: bool = True) -> None:
+    """Drop the cached service (optionally closing its repository) so the next call re-opens it."""
     global _service
-    _service = None
+    old, _service = _service, None
+    if close and isinstance(old, HgncService) and old._repo is not None:
+        old._repo.close()
 
 
 async def aclose_hgnc_service() -> None:

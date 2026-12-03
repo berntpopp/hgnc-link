@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING, Annotated, Any
 
 from fastmcp.tools import ToolResult
@@ -52,7 +53,7 @@ def register_resolve_tools(mcp: FastMCP) -> None:
         query: QueryStr, response_mode: ResponseMode = "compact"
     ) -> dict[str, Any] | ToolResult:
         async def call() -> dict[str, Any]:
-            payload = get_hgnc_service().resolve(query, response_mode)
+            payload = await asyncio.to_thread(get_hgnc_service().resolve, query, response_mode)
             payload["_meta"] = {"next_commands": after_resolve(payload)}
             return payload
 
@@ -94,7 +95,9 @@ def register_resolve_tools(mcp: FastMCP) -> None:
         response_mode: ResponseMode = "compact",
     ) -> dict[str, Any] | ToolResult:
         async def call() -> dict[str, Any]:
-            payload = get_hgnc_service().resolve_batch(queries, response_mode)
+            payload = await asyncio.to_thread(
+                get_hgnc_service().resolve_batch, queries, response_mode
+            )
             payload["_meta"] = {"next_commands": [cmd("get_server_capabilities")]}
             return payload
 
