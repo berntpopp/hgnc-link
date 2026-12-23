@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import shutil
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -65,6 +67,37 @@ def test_service_adapter_singleton_and_reset(
     assert isinstance(svc, HgncService)
     assert svc.get_diagnostics()["data_available"] is True
     adapters.set_hgnc_service(None)
+
+
+def test_service_reopens_an_index_swapped_by_another_process(
+    monkeypatch: pytest.MonkeyPatch, built_db: Path, tmp_path: Path
+) -> None:
+    """docs/deployment.md: a cron refresh swaps the file and the running server follows it."""
+    import hgnc_link.mcp.service_adapters as adapters
+
+    monkeypatch.setattr(adapters.settings.data, "data_dir", tmp_path)
+    monkeypatch.setattr(adapters.settings.data, "db_filename", "hgnc.sqlite")
+    adapters.set_hgnc_service(None)
+    try:
+        assert adapters.get_hgnc_service().get_diagnostics()["data_available"] is False
+
+        def swap_in(release: str) -> None:
+            staged = tmp_path / "staged.sqlite"
+            shutil.copy(built_db, staged)
+            conn = sqlite3.connect(staged)
+            conn.execute("UPDATE meta SET release = ?", (release,))
+            conn.commit()
+            conn.close()
+            staged.replace(tmp_path / "hgnc.sqlite")
+
+        swap_in("first")
+        service = adapters.get_hgnc_service()
+        assert service.get_diagnostics()["release"] == "first"
+        assert adapters.get_hgnc_service() is service
+        swap_in("second")
+        assert adapters.get_hgnc_service().get_diagnostics()["release"] == "second"
+    finally:
+        adapters.reset_hgnc_service()
 
 
 def test_live_fallback_off_by_default_no_leaked_client(

@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any
 from hgnc_link.constants import JSON_LIST_COLUMNS, NCBI_SYNONYMS_FIELD, SCHEMA_VERSION
 from hgnc_link.data import load_schema_sql
 from hgnc_link.exceptions import DataUnavailableError
-from hgnc_link.ingest.downloader import BulkDownload, download_bulk
+from hgnc_link.ingest.downloader import BulkDownload, download_bulk, forget_validators
 from hgnc_link.ingest.lock import build_lock
 from hgnc_link.ingest.parser import (
     group_rows,
@@ -277,15 +277,21 @@ def read_meta(db_path: Path) -> BuildMeta | None:
 def _build_from_download(config: HgncDataConfig, download: BulkDownload) -> BuildMeta:
     if download.complete_set.path is None:
         raise DataUnavailableError("Download reported no complete-set file to build from.")
-    return build_database(
-        config,
-        complete_set_path=download.complete_set.path,
-        withdrawn_path=download.withdrawn.path,
-        etag=download.complete_set.etag,
-        last_modified=download.complete_set.last_modified,
-        ncbi_gene_info_path=download.ncbi_gene_info.path,
-        ncbi_last_modified=download.ncbi_gene_info.last_modified,
-    )
+    try:
+        return build_database(
+            config,
+            complete_set_path=download.complete_set.path,
+            withdrawn_path=download.withdrawn.path,
+            etag=download.complete_set.etag,
+            last_modified=download.complete_set.last_modified,
+            ncbi_gene_info_path=download.ncbi_gene_info.path,
+            ncbi_last_modified=download.ncbi_gene_info.last_modified,
+        )
+    except BaseException:
+        # Otherwise the next refresh gets a 304 for dumps that never got built, and reports the
+        # old index as up to date until HGNC publishes again.
+        forget_validators(config)
+        raise
 
 
 def ensure_database(config: HgncDataConfig) -> Path:
