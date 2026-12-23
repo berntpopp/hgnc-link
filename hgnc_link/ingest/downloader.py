@@ -89,6 +89,11 @@ def _write_cache(
     cache_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 
+def forget_validators(config: HgncDataConfig) -> None:
+    """Drop the cached validators so the next refresh transfers the dumps again."""
+    _cache_path(config).unlink(missing_ok=True)
+
+
 def _int_or_none(value: str | None) -> int | None:
     if value is None:
         return None
@@ -141,7 +146,8 @@ def download_file(
     config.data_dir.mkdir(parents=True, exist_ok=True)
     dest = config.data_dir / filename
     headers = {"User-Agent": config.user_agent}
-    if not force:
+    # Without the local copy a 304 would leave nothing to build from, now and on every retry.
+    if not force and dest.exists():
         cached = _read_cache(config).get(url, {})
         if cached.get("etag"):
             headers["If-None-Match"] = str(cached["etag"])

@@ -19,6 +19,18 @@ from hgnc_link.services.hgnc_service import HgncService
 logger = logging.getLogger(__name__)
 
 _service: HgncService | None = None
+# Identity of the index file the built service has open (``None``: there was none), and
+# whether the service was injected by a test instead.
+_db_key: tuple[int, int] | None = None
+_injected = False
+
+
+def _stat_key() -> tuple[int, int] | None:
+    try:
+        stat = settings.data.db_path.stat()
+    except OSError:
+        return None
+    return stat.st_ino, stat.st_mtime_ns
 
 
 def _build_service() -> HgncService:
@@ -34,10 +46,20 @@ def _build_service() -> HgncService:
 
 
 def get_hgnc_service() -> HgncService:
-    """Return a process-wide :class:`HgncService` (built on first use)."""
-    global _service
-    if _service is None:
-        _service = _build_service()
+    """Return a process-wide :class:`HgncService`, re-opened when the index file is swapped.
+
+    A cron ``hgnc-link-data refresh`` replaces the file from another process; without the
+    ``stat`` the server would serve the old (unlinked) index until it was restarted.
+    """
+    global _service, _db_key, _injected
+    if _service is not None:
+        key = None if _injected else _stat_key()
+        if key is None or key == _db_key:
+            return _service
+        # Not closed: a worker thread may still be reading the old index.
+        reset_hgnc_service(close=False)
+    _db_key, _injected = _stat_key(), False
+    _service = _build_service()
     return _service
 
 
@@ -64,5 +86,5 @@ async def aclose_hgnc_service() -> None:
 
 def set_hgnc_service(service: HgncService | None) -> None:
     """Override the singleton (used by tests)."""
-    global _service
-    _service = service
+    global _service, _injected
+    _service, _injected = service, service is not None

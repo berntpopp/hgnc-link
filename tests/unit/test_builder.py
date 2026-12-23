@@ -98,3 +98,43 @@ def test_build_lock_is_reentrant_after_release(tmp_path: Path) -> None:
         pass
     with build_lock(tmp_path, timeout=5) as held:
         assert held is True
+
+
+@respx.mock
+def test_a_failed_build_is_retried_by_the_next_refresh(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The validators of dumps that never got built must not turn them into a 304."""
+    from hgnc_link.ingest.downloader import COMPLETE_SET_FILENAME
+
+    root = Path(__file__).resolve().parents[1]
+    cfg = HgncDataConfig(data_dir=tmp_path)
+    bodies = {
+        cfg.complete_set_url: (root / "fixtures_genes.json").read_bytes(),
+        cfg.withdrawn_url: (root / "fixtures_withdrawn.txt").read_bytes(),
+        cfg.ncbi_gene_info_url: gzip.compress((root / "fixtures_gene_info.tsv").read_bytes()),
+    }
+
+    def serve(request: httpx.Request) -> httpx.Response:
+        if "If-None-Match" in request.headers:
+            return httpx.Response(304)
+        return httpx.Response(200, content=bodies[str(request.url)], headers={"ETag": '"new"'})
+
+    for url in bodies:
+        respx.get(url).mock(side_effect=serve)
+
+    def disk_full(*_args: object) -> int:
+        raise OSError("disk full")
+
+    cfg.db_path.touch()
+    with monkeypatch.context() as patch:
+        patch.setattr(builder, "_load_withdrawn", disk_full)
+        with pytest.raises(OSError, match="disk full"):
+            builder.rebuild(cfg, force=False)
+    cfg.db_path.unlink()
+    build = builder.rebuild(cfg, force=False)
+    assert build.changed is True
+    assert builder.rebuild(cfg, force=False).not_modified is True
+    # A deleted local dump is downloaded again instead of failing on every 304.
+    (tmp_path / COMPLETE_SET_FILENAME).unlink()
+    assert builder.rebuild(cfg, force=False).changed is True

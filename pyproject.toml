@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "hgnc-link"
-version = "3.1.2"
+version = "3.1.3"
 description = "MCP/API server that grounds gene-nomenclature work in the HGNC dataset"
 readme = "README.md"
 license = { text = "MIT" }
@@ -36,7 +36,7 @@ dependencies = [
     "typer>=0.27.2,<1.0.0",
     "mcp[cli]>=2.3.0,<3.0.0",
     "fastmcp>=4.2.2,<5.0.0",
-    "genefoundry-core>=0.2.0,<1.0.0",
+    "genefoundry-core>=0.2.1,<1.0.0",
 ]
 
 [dependency-groups]
@@ -63,7 +63,7 @@ hgnc-link-mcp = "mcp_server:main"
 hgnc-link-data = "hgnc_link.ingest.cli:main"
 
 [tool.uv.sources]
-genefoundry-core = { url = "https://github.com/berntpopp/genefoundry-core/releases/download/v0.2.0/genefoundry_core-0.2.0-py3-none-any.whl" }
+genefoundry-core = { url = "https://raw.githubusercontent.com/berntpopp/genefoundry-core/589c61580e00693ee30fa4db22d5f4625de86009/wheels/genefoundry_core-0.2.1-py3-none-any.whl" }
 
 [tool.hatch.build.targets.wheel]
 packages = ["hgnc_link"]
