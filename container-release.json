@@ -30,8 +30,8 @@
   },
   "data": {
     "mode": "external-reference",
-    "release_tag": "data-hgnc-30e0365d83c24990",
-    "digest": "sha256:ac6db797ae130d093889b9eb69c5588d24c3a555efc1d19b9df6e00ea39ede00",
+    "release_tag": "data-hgnc-c7390dd5c84d1512",
+    "digest": "sha256:f0896942f61aa9c362c64782797c2e84e0b4884048c8b1b73719320cb2d445a8",
     "schema_compatibility": [
       "1"
     ],

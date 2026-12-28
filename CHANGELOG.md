@@ -6,15 +6,18 @@ All notable changes to hgnc-link are documented here. The format follows
 
 ## [Unreleased]
 
-## [3.1.3] - 2026-12-23
+## [3.1.3] - 2026-12-28
 
 ### Fixed
 
+- Return targeted switch-tool hints when a `not_found` symbol query looks like an rsID, HGVS/transcript expression, or disease name (#152, fixes #135).
 - The server re-opens the index when a refresh swaps the file, as documented; it used to serve the old data until it was restarted.
 - A failed or interrupted build no longer leaves the download validators behind, which made later refreshes report the old index as up to date; a missing local dump is downloaded again.
 
 ### Changed
 
+- Re-pin the immutable HGNC data release to `data-hgnc-c7390dd5c84d1512` (HGNC complete set Last-Modified 2026-12-18 + NCBI Gene synonyms Last-Modified 2026-12-28; 45,633 genes, 5,292 withdrawn, 131,279 symbol lookup rows).
+- Align `docker/docker-compose.npm.yml` with Deploy Contract Standard v1 (`name: hgnc-link`, `GF_IMAGE` fallback, explicit data volume name, and fleet internal subnet `10.251.4.0/28`).
 - Adopt `genefoundry-core` v0.2.1, refresh the dependency lock, and bump codeql-action to v4.39.6.
 
 ## [3.1.2] - 2026-12-03
