@@ -35,9 +35,9 @@ _MUTABLE_TAGS = frozenset({"latest", "main", "master", "head", "stable", "curren
 # The one reviewed data release the init sidecar restores (a published
 # `data-hgnc-*` release of this repository). Change it only in a reviewed PR,
 # together with container-release.json (tests/test_data_release_identity.py).
-DATA_RELEASE_TAG = "data-hgnc-30e0365d83c24990"
-DATA_COMPRESSED_SHA256 = "ac6db797ae130d093889b9eb69c5588d24c3a555efc1d19b9df6e00ea39ede00"
-DATA_EXPANDED_SHA256 = "30e0365d83c24990cb76b6f45950a0a5332581a2451b18ea7e1951769dfa1d40"
+DATA_RELEASE_TAG = "data-hgnc-c7390dd5c84d1512"
+DATA_COMPRESSED_SHA256 = "f0896942f61aa9c362c64782797c2e84e0b4884048c8b1b73719320cb2d445a8"
+DATA_EXPANDED_SHA256 = "c7390dd5c84d15125666be4901459da8b0d4c22cbaf633af23005382371abf0b"
 
 
 class ImmutableDataRequirement(BaseModel):

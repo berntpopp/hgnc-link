@@ -7,14 +7,14 @@
 # gtex-link / clingen-link / gencc-link fleet pattern.
 #
 #   docker compose -f docker/docker-compose.npm.yml --env-file .env.docker up -d --build
-name: hgnc-link-npm
+name: hgnc-link
 
 services:
   # Restores the pinned, digest-verified HGNC data release (a `data-hgnc-*`
   # GitHub release of this repo) into the volume and exits; only the private
   # stack network, no proxy network. No upstream download at boot.
   hgnc-data-init:
-    image: ${HGNC_LINK_IMAGE:?Set HGNC_LINK_IMAGE to ghcr.io/berntpopp/hgnc-link@sha256:<digest>}
+    image: ${GF_IMAGE:-${HGNC_LINK_IMAGE}}
     pull_policy: missing
     command: ["hgnc-link-data", "materialize-data"]
     environment:
@@ -49,9 +49,9 @@ services:
   hgnc_link:
     # Deploy pulls the released, attested image; it never builds from source.
     # Pin a digest, not a tag: there is no `latest`, and only a digest is immutable.
-    image: ${HGNC_LINK_IMAGE:?Set HGNC_LINK_IMAGE to ghcr.io/berntpopp/hgnc-link@sha256:<digest>}
+    image: ${GF_IMAGE:-${HGNC_LINK_IMAGE}}
     pull_policy: missing
-    container_name: hgnc-link-npm
+    container_name: hgnc-link
     depends_on:
       hgnc-data-init:
         condition: service_completed_successfully
@@ -119,11 +119,15 @@ services:
 volumes:
   hgnc-data:
     driver: local
+    name: ${GF_DATA_VOLUME:-hgnc-data-${GF_DATA_RELEASE_TAG:-data-hgnc-c7390dd5c84d1512}}
 
 networks:
   hgnc_link_internal_net:
     driver: bridge
     name: hgnc_link_internal_net
+    ipam:
+      config:
+        - subnet: ${GF_INTERNAL_SUBNET:-10.251.4.0/28}
   npm_proxy_network:
     external: true
     name: ${NPM_SHARED_NETWORK_NAME:-npm_default}
