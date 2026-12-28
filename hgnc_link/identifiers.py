@@ -8,6 +8,7 @@ themselves.
 from __future__ import annotations
 
 import re
+from typing import Literal
 
 _HGNC_ID_RE = re.compile(r"^HGNC:(\d+)$", re.IGNORECASE)
 _BARE_ID_RE = re.compile(r"^\d+$")
@@ -18,9 +19,18 @@ _SYMBOL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@/-]{0,63}$")
 # which the gene-id index cannot match, deliberately return None).
 _NCBI_GENE_CURIE_RE = re.compile(r"^NCBIGene:\d+$", re.IGNORECASE)
 _ENSG_RE = re.compile(r"^ENSG\d{6,}", re.IGNORECASE)
-_REFSEQ_RE = re.compile(r"^(NM_|NP_|NR_|XM_|XP_|NG_)\d+", re.IGNORECASE)
+_REFSEQ_RE = re.compile(r"^(NM_|NP_|NR_|XM_|XP_|NG_)\d+(?:\.\d+)?$", re.IGNORECASE)
 _UNIPROT_RE = re.compile(
     r"^[OPQ][0-9][A-Z0-9]{3}[0-9]$|^[A-NR-Z][0-9]([A-Z][A-Z0-9]{2}[0-9]){1,2}$"
+)
+
+NonSymbolQueryKind = Literal["rsid", "hgvs", "free_text"]
+
+_RSID_RE = re.compile(r"^rs\d+$", re.IGNORECASE)
+_HGVS_RE = re.compile(
+    r":[cgmnpr]\.\S"
+    r"|(?:^|\s)(?:[cgmnr]\.[-*+]?\d|p\.(?:[A-Z][a-z]{2}|[A-Z*])\d)\S*"
+    r"|(?i:\bNM_\d+)"
 )
 
 # A trailing sequence-version suffix (``.NN``) as carried by Ensembl (ENSG/ENST),
@@ -106,4 +116,22 @@ def infer_xref_source(value: str) -> str | None:
         return "refseq"
     if _UNIPROT_RE.match(text.upper()):  # accessions are upper-case; accept any case
         return "uniprot"
+    return None
+
+
+def classify_non_symbol_query(value: str) -> NonSymbolQueryKind | None:
+    """Classify a missed query that looks like an rsID, HGVS expression, or free text.
+
+    Called only on ``not_found`` misses so real symbols/transcripts in HGNC (e.g. ``RS1``,
+    a MANE ``NM_`` accession) resolve first and are never intercepted.
+    """
+    text = (value or "").strip()
+    if not text:
+        return None
+    if _RSID_RE.match(text):
+        return "rsid"
+    if _HGVS_RE.search(text):
+        return "hgvs"
+    if len(text.split()) >= 2:
+        return "free_text"
     return None

@@ -67,6 +67,13 @@ def test_default_error_next_commands() -> None:
         default_error_next_commands("get_gene", "not_found", {"query": "BRAF"})[0]["tool"]
         == "search_genes"
     )
+    # non-symbol variant shapes do not route to a futile search_genes call (#135)
+    assert default_error_next_commands("resolve_symbol", "not_found", {"query": "rs123"}) == [
+        cmd("get_server_capabilities")
+    ]
+    assert default_error_next_commands("resolve_symbol", "not_found", {"query": "p.Val600Glu"}) == [
+        cmd("get_server_capabilities")
+    ]
     # upstream_unavailable -> diagnostics
     assert (
         default_error_next_commands("get_gene", "upstream_unavailable", {})[0]["tool"]

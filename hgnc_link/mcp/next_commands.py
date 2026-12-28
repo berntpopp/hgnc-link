@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from hgnc_link.identifiers import looks_like_symbol
+from hgnc_link.identifiers import classify_non_symbol_query, looks_like_symbol
 from hgnc_link.safe_fields import is_canonical_hgnc_id
 
 
@@ -37,7 +37,7 @@ def default_error_next_commands(
     """
     if tool in ("resolve_symbol", "get_gene"):
         value = str(arguments.get("query", ""))
-        if value and looks_like_symbol(value):
+        if value and looks_like_symbol(value) and classify_non_symbol_query(value) is None:
             return [cmd("search_genes", query=value), cmd("get_server_capabilities")]
     if error_code == "upstream_unavailable":
         return [cmd("get_hgnc_diagnostics")]
