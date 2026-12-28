@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from hgnc_link.identifiers import (
+    classify_non_symbol_query,
     infer_xref_source,
     looks_like_hgnc_id,
     looks_like_symbol,
@@ -51,8 +52,40 @@ def test_infer_xref_source() -> None:
     assert infer_xref_source("NCBIGene:673") == "entrez_id"
     assert infer_xref_source("NCBIGene:673 x") is None
     assert infer_xref_source("NM_004333") == "refseq"
+    assert infer_xref_source("NM_024426.6") == "refseq"
+    assert infer_xref_source("NM_000546.6:c.215C>G") is None
     assert infer_xref_source("BRAF") is None
     assert infer_xref_source("P53") is None  # too short to be a UniProt accession
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("rs123", "rsid"),
+        ("RS121913529", "rsid"),
+        ("  rs429358  ", "rsid"),
+        ("NM_000546.6:c.215C>G", "hgvs"),
+        ("BRAF:p.Val600Glu", "hgvs"),
+        ("NP_000537.3:p.Arg72Pro", "hgvs"),
+        ("NC_000007.14:g.140753336A>T", "hgvs"),
+        ("c.1799T>A", "hgvs"),
+        ("c.-124C>T", "hgvs"),
+        ("p.Val600Glu", "hgvs"),
+        ("p.V600E", "hgvs"),
+        ("BRAF p.V600E", "hgvs"),
+        ("NM_999999.1", "hgvs"),
+        ("nm_999999", "hgvs"),
+        ("Marfan syndrome", "free_text"),
+        ("hereditary breast cancer", "free_text"),
+        ("NOSUCHGENE", None),
+        ("RSPO1", None),
+        ("ENSG00000999999", None),
+        ("HGNC:999999", None),
+        ("", None),
+    ],
+)
+def test_classify_non_symbol_query(query: str, expected: str | None) -> None:
+    assert classify_non_symbol_query(query) == expected
 
 
 def test_source_enum_is_never_narrower_than_runtime() -> None:

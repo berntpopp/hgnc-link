@@ -31,6 +31,7 @@ from hgnc_link.exceptions import (
     ServiceUnavailableError,
     WithdrawnEntryError,
 )
+from hgnc_link.identifiers import NonSymbolQueryKind, classify_non_symbol_query
 from hgnc_link.mcp._sanitize import safe_field_name, sanitize_envelope, sanitize_message
 from hgnc_link.mcp.next_commands import cmd, default_error_next_commands, withdrawn_recovery
 from hgnc_link.mcp.service_adapters import get_hgnc_service
@@ -140,6 +141,33 @@ _PUBLIC_MESSAGE: dict[str, str] = {
 # ``allowed_values`` already carry the validated, actionable detail.
 _INVALID_INPUT_HINT = "Correct the offending argument (see field and allowed_values), then retry."
 
+# Tools whose ``query`` argument expects a gene symbol or gene id.
+_SYMBOL_QUERY_TOOLS: frozenset[str] = frozenset(
+    {"resolve_symbol", "get_gene", "get_gene_cross_references"}
+)
+
+# Fixed, input-free recovery hints for ``not_found`` when the missed query looks
+# like a variant id, HGVS expression, or multi-word disease/free-text query (#135).
+# Never echoes caller input (Response-Envelope §2a). Sibling tool names are
+# pre-namespaced so the router leaves them intact; local ``search_genes`` is bare
+# so the router rewrites it for the active namespace.
+_NOT_FOUND_QUERY_HINTS: dict[NonSymbolQueryKind, str] = {
+    "rsid": (
+        "This looks like a variant id (rsID), not a gene symbol; "
+        "resolve variants with a variant tool (gnomad_resolve_variant_id or vep_annotate_variant)."
+    ),
+    "hgvs": (
+        "This looks like an HGVS variant or transcript expression, not a gene symbol; "
+        "resolve variants with a variant tool (vep_annotate_variant or gnomad_resolve_variant_id) "
+        "or pass the bare gene symbol."
+    ),
+    "free_text": (
+        "This looks like free text or a disease name, not a gene symbol; "
+        "for diseases use a disease tool (mondo_search_diseases or mondo_resolve_disease), "
+        "or use search_genes for partial gene names."
+    ),
+}
+
 
 def _classify(exc: BaseException) -> tuple[str, str]:
     """Return ``(error_code, fixed_public_message)`` for an exception.
@@ -223,6 +251,15 @@ def _error_envelope(exc: BaseException, context: McpErrorContext) -> dict[str, A
         envelope["_meta"]["next_commands"] = default_error_next_commands(
             context.tool_name, error_code, context.arguments
         )
+    if (
+        isinstance(exc, NotFoundError)
+        and not isinstance(exc, WithdrawnEntryError)
+        and context.tool_name in _SYMBOL_QUERY_TOOLS
+    ):
+        query_kind = classify_non_symbol_query(str(context.arguments.get("query", "")))
+        if query_kind is not None:
+            envelope["hint"] = _NOT_FOUND_QUERY_HINTS[query_kind]
+            envelope["recovery_action"] = "switch_tool"
     # Final code-point backstop over EVERY string leaf (message, field,
     # allowed_values, hint, candidates, withdrawn_status, replaced_by, and
     # _meta.next_commands[*].arguments.*), whichever branch built them.

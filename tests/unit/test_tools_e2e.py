@@ -322,3 +322,57 @@ async def test_paged_tools_report_meta_pagination(facade: Any, structured: Any) 
     }
     gene = structured(await facade.call_tool("get_gene", {"query": "TP53"}))
     assert "pagination" not in gene["_meta"]
+
+
+async def test_resolve_symbol_not_found_hints_non_symbol_shapes(
+    facade: Any, structured: Any
+) -> None:
+    """#135: fixed hints identify rsID, HGVS, and disease/free-text misses without echoing input."""
+    cases = [
+        ("rs123", "rsID", "gnomad_resolve_variant_id"),
+        ("RS121913529", "rsID", "vep_annotate_variant"),
+        ("NM_000546.6:c.215C>G", "HGVS", "vep_annotate_variant"),
+        ("BRAF:p.Val600Glu", "HGVS", "gnomad_resolve_variant_id"),
+        ("p.Val600Glu", "HGVS", "vep_annotate_variant"),
+        ("NM_999999.1", "HGVS", "vep_annotate_variant"),
+        ("Marfan syndrome", "disease name", "mondo_search_diseases"),
+        ("hereditary breast cancer", "free text", "search_genes"),
+    ]
+    for query, expected_kind, expected_tool in cases:
+        result = await facade.call_tool("resolve_symbol", {"query": query})
+        assert result.is_error is True, query
+        payload = structured(result)
+        assert payload["error_code"] == "not_found", query
+        assert payload["recovery_action"] == "switch_tool", query
+        assert expected_kind in payload["hint"], (query, payload["hint"])
+        assert expected_tool in payload["hint"], (query, payload["hint"])
+        # Response-Envelope §2a: never echo caller query into message or hint.
+        assert query not in payload["message"], query
+        assert query not in payload["hint"], query
+        assert "search_genes" not in [c["tool"] for c in payload["_meta"]["next_commands"]], query
+
+
+async def test_resolve_symbol_not_found_normal_unknown_symbol_has_no_non_symbol_hint(
+    facade: Any, structured: Any
+) -> None:
+    """#135: normal unknown gene symbols stay reformulate_input with search_genes and no hint."""
+    payload = structured(await facade.call_tool("resolve_symbol", {"query": "NOSUCHGENE"}))
+    assert payload["error_code"] == "not_found"
+    assert payload["recovery_action"] == "reformulate_input"
+    assert "hint" not in payload
+    assert payload["_meta"]["next_commands"][0] == {
+        "tool": "search_genes",
+        "arguments": {"query": "NOSUCHGENE"},
+    }
+    # A real RefSeq accession in HGNC still resolves normally (never intercepted).
+    resolved = structured(await facade.call_tool("resolve_symbol", {"query": "NM_000546.6"}))
+    assert resolved["success"] is True
+    assert resolved["result"]["approved_symbol"] == "TP53"
+    # Withdrawn symbols still redirect without a non-symbol hint.
+    withdrawn = structured(await facade.call_tool("resolve_symbol", {"query": "A1S9T"}))
+    assert withdrawn["obsolete"] is True
+    assert "hint" not in withdrawn
+    # get_gene shares the same non-symbol hint on misses.
+    gene_miss = structured(await facade.call_tool("get_gene", {"query": "rs123"}))
+    assert gene_miss["error_code"] == "not_found"
+    assert "rsID" in gene_miss["hint"]
